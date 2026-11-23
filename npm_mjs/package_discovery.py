@@ -106,4 +106,7 @@ def get_package_dirs():
     for package_dir in _iter_package_dirs():
         dirs.add(package_dir)
 
-    return dirs
+    # Sort for a deterministic iteration order — get_package_hash() reads the
+    # same files in this order, and an unsorted set would produce a different
+    # hash in every process (string hash randomization), defeating the cache.
+    return sorted(dirs)
