@@ -159,6 +159,44 @@ def _write_pnpm_workspace_config(workspace_path, hoist_patterns, overrides):
         )
 
 
+def _pnpm_install_args():
+    """Build the ``pnpm install`` arguments used by ``npm_install``.
+
+    ``--config.minimumReleaseAge=0`` is the camelCase spelling used by older
+    pnpm releases, but pnpm 12 reads the option as ``minimum-release-age`` and
+    silently ignores the camelCase form. When ignored, pnpm applies the
+    ``minimumReleaseAge`` policy from pnpm-workspace.yaml and refuses to
+    install package versions that were published too recently -- exactly the
+    situation after publishing a new @fiduswriter release. Always pass the
+    kebab-case spelling so the build does not depend on the pnpm version.
+    """
+    config = {
+        "strict-dep-builds": "false",
+        "minimum-release-age": "0",
+    }
+    # Recognise the kebab-case spelling our own defaults use as well as the
+    # camelCase spelling older pnpm releases read, so the same option given
+    # in both forms still appears only once.
+    aliases = {
+        "minimumReleaseAge": "minimum-release-age",
+        "strictDepBuilds": "strict-dep-builds",
+    }
+    extra_args = []
+    for arg in list(getattr(settings, "NPM_MJS_PNPM_INSTALL_ARGS", None) or []):
+        if arg.startswith("--config.") and "=" in arg:
+            config_prefix_len = len("--config.")
+            key, value = arg[config_prefix_len:].split("=", 1)
+            key = aliases.get(key, key)
+            config[key] = value
+        else:
+            extra_args.append(arg)
+    return (
+        ["install"]
+        + [f"--config.{key}={value}" for key, value in config.items()]
+        + extra_args
+    )
+
+
 def get_package_hash():
     """Generate a hash of all package.json files"""
     hash_md5 = hashlib.md5()
@@ -212,11 +250,7 @@ def install_npm(force, stdout, post_npm_signal=True):
             shutil.rmtree(node_modules_path, ignore_errors=True)
         env = os.environ.copy()
         env["CI"] = "true"
-        pnpm_args = [
-            "install",
-            "--config.strict-dep-builds=false",
-            "--config.minimumReleaseAge=0",
-        ]
+        pnpm_args = _pnpm_install_args()
         if which("pnpm"):
             returncode = call(["pnpm"] + pnpm_args, cwd=TRANSPILE_CACHE_PATH, env=env)
         else:

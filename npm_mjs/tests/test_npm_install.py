@@ -115,5 +115,48 @@ class TestPnpmWorkspaceConfig(unittest.TestCase):
         )
 
 
+class TestPnpmInstallArgs(unittest.TestCase):
+    def test_uses_kebab_case_release_age(self):
+        args = npm_install._pnpm_install_args()
+
+        self.assertEqual(args[0], "install")
+        self.assertIn("--config.minimum-release-age=0", args)
+        self.assertNotIn("--config.minimumReleaseAge=0", args)
+        self.assertIn("--config.strict-dep-builds=false", args)
+
+    def test_never_contains_both_release_age_spellings(self):
+        with patch.object(
+            settings,
+            "NPM_MJS_PNPM_INSTALL_ARGS",
+            ["--config.minimumReleaseAge=0"],
+            create=True,
+        ):
+            args = npm_install._pnpm_install_args()
+
+        self.assertEqual(
+            [arg for arg in args if arg.startswith("--config.minimum")],
+            ["--config.minimum-release-age=0"],
+        )
+
+    def test_appends_extra_install_args(self):
+        with patch.object(
+            settings,
+            "NPM_MJS_PNPM_INSTALL_ARGS",
+            ["--frozen-lockfile", "--config.minimum-release-age=0"],
+            create=True,
+        ):
+            args = npm_install._pnpm_install_args()
+
+        self.assertEqual(
+            args,
+            [
+                "install",
+                "--config.strict-dep-builds=false",
+                "--config.minimum-release-age=0",
+                "--frozen-lockfile",
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
