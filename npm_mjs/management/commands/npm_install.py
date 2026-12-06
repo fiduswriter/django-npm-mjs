@@ -116,6 +116,29 @@ def _pnpm_workspace_overrides():
     return {str(key): str(value) for key, value in overrides.items()}
 
 
+def _strip_generated_pnpm_field():
+    """Remove the package.json pnpm field after it has been translated.
+
+    pnpm >= 11 ignores that field and warns about it. Apps declare their
+    overrides in package.json5 files because they live next to the
+    dependencies they affect; npm_install moves those settings to
+    pnpm-workspace.yaml before invoking pnpm.
+    """
+    package_path = os.path.join(TRANSPILE_CACHE_PATH, "package.json")
+    if not os.path.exists(package_path):
+        return
+    try:
+        with open(package_path, encoding="utf-8") as f:
+            package = json.load(f)
+    except json.JSONDecodeError:
+        return
+    if "pnpm" not in package:
+        return
+    del package["pnpm"]
+    with open(package_path, "w", encoding="utf-8") as f:
+        json.dump(package, f)
+
+
 def _write_pnpm_workspace_config(workspace_path, hoist_patterns, overrides):
     """Write the pnpm settings that must live in pnpm-workspace.yaml.
 
@@ -181,6 +204,7 @@ def install_npm(force, stdout, post_npm_signal=True):
         overrides = _pnpm_workspace_overrides()
         if hoist_patterns or overrides:
             _write_pnpm_workspace_config(workspace_path, hoist_patterns, overrides)
+        _strip_generated_pnpm_field()
 
         stdout.write("Installing dependencies...")
         node_modules_path = os.path.join(TRANSPILE_CACHE_PATH, "node_modules")

@@ -77,6 +77,20 @@ class TestPnpmWorkspaceConfig(unittest.TestCase):
         self.assertIn("allowBuilds:", content)
         self.assertIn("publicHoistPattern:", content)
 
+    def test_strips_generated_pnpm_field(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            package_path = os.path.join(tmpdir, "package.json")
+            with open(package_path, "w") as f:
+                json.dump({"dependencies": {"x": "1"}, "pnpm": {"overrides": {}}}, f)
+
+            with patch.object(npm_install, "TRANSPILE_CACHE_PATH", tmpdir):
+                npm_install._strip_generated_pnpm_field()
+
+            with open(package_path) as f:
+                package = json.load(f)
+
+        self.assertEqual(package, {"dependencies": {"x": "1"}})
+
     def test_collects_overrides_from_merged_package(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             package_path = os.path.join(tmpdir, "package.json")
