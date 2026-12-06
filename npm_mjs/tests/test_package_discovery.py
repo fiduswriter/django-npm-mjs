@@ -97,7 +97,7 @@ class TestPackageDiscovery(unittest.TestCase):
                 with patch.object(sys, "path", [tmpdir] + sys.path):
                     found = get_package_dirs()
 
-            self.assertTrue(found.issuperset(app_dirs))
+            self.assertTrue(set(found).issuperset(app_dirs))
             self.assertIn(pkg_dir, found)
 
 

@@ -120,6 +120,23 @@ NPM.JS dependencies
 
 4. Run `./manage.py runserver`.
 
+### pnpm workspace settings
+
+From pnpm 11 onward, pnpm reads settings such as `publicHoistPattern` and
+`overrides` from `pnpm-workspace.yaml`, not from the `pnpm` field of
+`package.json`. `npm_install` therefore translates the relevant settings into
+`pnpm-workspace.yaml` in the transpile cache:
+
+- `NPM_MJS_PUBLIC_HOIST_PATTERNS` is written to `publicHoistPattern`.
+- A `pnpm: { overrides: { ... } }` section in any app's `package.json5`/`package.json`
+  is merged and written to `overrides`.
+- `NPM_MJS_PNPM_OVERRIDES` can also be set in the Django settings, and is merged
+  with the package-file overrides.
+
+Unrelated keys in an existing `pnpm-workspace.yaml` are preserved. After
+changing these settings, run `./manage.py npm_install --force` so the pnpm
+lockfile is recalculated.
+
 
 Plugins
 -------

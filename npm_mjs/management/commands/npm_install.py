@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from shutil import which
@@ -17,6 +18,122 @@ from npm_mjs.paths import SETTINGS_PATHS
 from npm_mjs.paths import TRANSPILE_CACHE_PATH
 from npm_mjs.tools import get_last_run
 from npm_mjs.tools import set_last_run
+
+
+def _yaml_scalar(value):
+    """Render a YAML scalar that pnpm-workspace.yaml can read back.
+
+    Quoting avoids surprises with strings such as ``^1.0.0`` and
+    ``*@fiduswriter*``.
+    """
+    return json.dumps(str(value))
+
+
+def _render_public_hoist_pattern_block(patterns):
+    lines = ["publicHoistPattern:"]
+    for pattern in patterns:
+        lines.append("  - %s" % _yaml_scalar(pattern))
+    return lines
+
+
+def _render_overrides_block(overrides):
+    lines = ["overrides:"]
+    for name, version in sorted(overrides.items()):
+        lines.append(f"  {_yaml_scalar(name)}: {_yaml_scalar(version)}")
+    return lines
+
+
+def _top_level_key_range(lines, key):
+    """Return the start/end line indices of one top-level YAML key."""
+    key_line = re.compile(r"^%s\s*:" % re.escape(key))
+    start = None
+    for index, line in enumerate(lines):
+        if key_line.match(line):
+            start = index
+            break
+    if start is None:
+        return None
+
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")) and ":" in line:
+            end = index
+            break
+    return start, end
+
+
+def _replace_or_append_top_level(workspace_path, key, block_lines, insert_before=None):
+    """Replace one top-level pnpm-workspace key while preserving the rest."""
+    if os.path.exists(workspace_path):
+        with open(workspace_path) as f:
+            lines = f.read().splitlines()
+    else:
+        lines = []
+
+    existing_range = _top_level_key_range(lines, key)
+    if existing_range is not None:
+        existing_start, existing_end = existing_range
+        lines[existing_start:existing_end] = block_lines
+    else:
+        insert_index = len(lines)
+        if insert_before is not None:
+            before_range = _top_level_key_range(lines, insert_before)
+            if before_range is not None:
+                insert_index = before_range[0]
+
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines[insert_index:insert_index] = block_lines
+
+    os.makedirs(os.path.dirname(workspace_path), exist_ok=True)
+    with open(workspace_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def _pnpm_workspace_overrides():
+    """Collect pnpm overrides from Django settings and merged package.json.
+
+    pnpm >= 11 only reads settings such as ``overrides`` from
+    pnpm-workspace.yaml, but Fidus Writer apps keep the overrides next to
+    their JavaScript dependencies in package.json5 files. Read the merged
+    generated manifest here and translate the values into the workspace file.
+    """
+    overrides = {}
+    overrides.update(getattr(settings, "NPM_MJS_PNPM_OVERRIDES", None) or {})
+
+    package_path = os.path.join(TRANSPILE_CACHE_PATH, "package.json")
+    if os.path.exists(package_path):
+        try:
+            with open(package_path, encoding="utf-8") as f:
+                package = json.load(f)
+        except json.JSONDecodeError:
+            package = {}
+        overrides.update((package.get("pnpm", {}) or {}).get("overrides", {}) or {})
+
+    return {str(key): str(value) for key, value in overrides.items()}
+
+
+def _write_pnpm_workspace_config(workspace_path, hoist_patterns, overrides):
+    """Write the pnpm settings that must live in pnpm-workspace.yaml.
+
+    Unrelated keys in an existing workspace file are preserved.
+    """
+    if hoist_patterns:
+        _replace_or_append_top_level(
+            workspace_path,
+            "publicHoistPattern",
+            _render_public_hoist_pattern_block(hoist_patterns),
+        )
+    if overrides:
+        _replace_or_append_top_level(
+            workspace_path,
+            "overrides",
+            _render_overrides_block(overrides),
+            insert_before="publicHoistPattern",
+        )
 
 
 def get_package_hash():
@@ -56,25 +173,14 @@ def install_npm(force, stdout, post_npm_signal=True):
         set_last_run("npm_install", int(round(time.time())))
         call_command("create_package_json")
 
-        # Write pnpm-workspace.yaml with publicHoistPattern if configured.
-        # Unlike .npmrc, pnpm-workspace.yaml is only read by pnpm, never by
-        # npm, so there are no "unknown config" warnings during postinstall.
+        # Write pnpm-workspace.yaml. Unlike .npmrc, this file is read by pnpm,
+        # and pnpm >= 11 requires settings such as publicHoistPattern and
+        # overrides to live here rather than in the package.json "pnpm" field.
+        workspace_path = os.path.join(TRANSPILE_CACHE_PATH, "pnpm-workspace.yaml")
         hoist_patterns = getattr(settings, "NPM_MJS_PUBLIC_HOIST_PATTERNS", None)
-        if hoist_patterns:
-            workspace_path = os.path.join(TRANSPILE_CACHE_PATH, "pnpm-workspace.yaml")
-            if os.path.exists(workspace_path):
-                with open(workspace_path) as f:
-                    existing = f.read()
-                if "publicHoistPattern" not in existing:
-                    with open(workspace_path, "a") as f:
-                        f.write("\npublicHoistPattern:\n")
-                        for pattern in hoist_patterns:
-                            f.write(f'  - "{pattern}"\n')
-            else:
-                with open(workspace_path, "w") as f:
-                    f.write("publicHoistPattern:\n")
-                    for pattern in hoist_patterns:
-                        f.write(f'  - "{pattern}"\n')
+        overrides = _pnpm_workspace_overrides()
+        if hoist_patterns or overrides:
+            _write_pnpm_workspace_config(workspace_path, hoist_patterns, overrides)
 
         stdout.write("Installing dependencies...")
         node_modules_path = os.path.join(TRANSPILE_CACHE_PATH, "node_modules")
