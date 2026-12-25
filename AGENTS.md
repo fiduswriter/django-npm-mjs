@@ -43,7 +43,9 @@ pre-commit run --all-files
   `static-transpile/js/`.
 - After transpilation, missing third-party source maps are copied from
   `node_modules` into `static-transpile/js/` so that static-file servers do
-  not log errors for missing `.map` requests.
+  not log errors for missing `.map` requests. Ambiguous or unresolvable
+  `sourceMappingURL` comments in generated JS are stripped instead so
+  `collectstatic` never fails with `MissingFileError` on third-party maps.
 
 ## Release checklist
 

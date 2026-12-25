@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import shutil
 import time
 from subprocess import call
@@ -17,6 +16,7 @@ from django.templatetags.static import PrefixNode
 from .collectstatic import Command as CSCommand
 from .npm_install import install_npm
 from npm_mjs import signals
+from npm_mjs.source_maps import copy_missing_source_maps
 from npm_mjs.paths import PROJECT_PATH
 from npm_mjs.paths import STATIC_ROOT
 from npm_mjs.paths import TRANSPILE_CACHE_PATH
@@ -69,66 +69,6 @@ class AssetsDirectoriesFinder:
 
 
 finders = AssetsDirectoriesFinder()
-
-SOURCE_MAP_RE = re.compile(r"//# sourceMappingURL=(\S+)")
-
-
-def copy_missing_source_maps(out_dir, cache_path):
-    """Copy source maps referenced by generated JS files from node_modules.
-
-    Third-party bundles may carry their original sourceMappingURL comments
-    into rspack output chunks, but rspack does not copy the referenced .map
-    files. This makes those maps available next to the generated JS so that
-    static file servers do not log 500 errors for missing .map requests.
-    """
-    node_modules_path = os.path.join(cache_path, "node_modules")
-    if not os.path.isdir(node_modules_path):
-        return
-
-    # Index available source maps in node_modules by basename.
-    available_maps = {}
-    for nm_root, _dirs, filenames in os.walk(node_modules_path):
-        for filename in filenames:
-            if filename.endswith(".js.map"):
-                available_maps.setdefault(filename, []).append(
-                    os.path.join(nm_root, filename),
-                )
-
-    for root, _dirs, filenames in os.walk(out_dir):
-        for filename in filenames:
-            if not filename.endswith(".js"):
-                continue
-            js_path = os.path.join(root, filename)
-            with open(js_path, encoding="utf-8") as f:
-                content = f.read()
-            for match in SOURCE_MAP_RE.finditer(content):
-                map_filename = match.group(1)
-                if os.path.isabs(map_filename):
-                    continue
-                map_path = os.path.join(root, map_filename)
-                if os.path.exists(map_path):
-                    continue
-                # Only copy unambiguous source maps to avoid serving the wrong
-                # file for generic names such as index.js.map. If multiple
-                # packages ship the same filename, copy only when their contents
-                # are identical (e.g. the same file referenced by two versions
-                # of one package).
-                sources = available_maps.get(map_filename, [])
-                if len(sources) == 1:
-                    shutil.copyfile(sources[0], map_path)
-                elif len(sources) > 1 and _all_files_identical(sources):
-                    shutil.copyfile(sources[0], map_path)
-
-
-def _all_files_identical(paths):
-    """Return True if all files at the given paths have identical content."""
-    with open(paths[0], "rb") as first_file:
-        first_content = first_file.read()
-    for path in paths[1:]:
-        with open(path, "rb") as other_file:
-            if other_file.read() != first_content:
-                return False
-    return True
 
 
 # Run this script every time you update an *.mjs file or any of the
@@ -226,6 +166,7 @@ class Command(BaseCommand):
                     and not force
                 ):
                     # Transpile not needed as nothing has changed and not forced
+                    copy_missing_source_maps(out_dir, TRANSPILE_CACHE_PATH)
                     return
             # Remove any previously created static output dirs
             shutil.rmtree(transpile_path, ignore_errors=True)
